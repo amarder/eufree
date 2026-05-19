@@ -1,10 +1,17 @@
 [project]
 name = "eufree"
 version = "0.1.0"
-description = "Add your description here"
+description = "CLI tool to read weight data from Eufy BodySense Smart Scale (T9140) over BLE."
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
-    "bleak>=3.0.2",
-    "typer>=0.25.1",
+    "bleak>=0.22",
+    "typer>=0.15",
 ]
+
+[project.scripts]
+eufree = "main:app"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"

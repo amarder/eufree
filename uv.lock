@@ -92,7 +92,7 @@ wheels = [
 [[package]]
 name = "eufree"
 version = "0.1.0"
-source = { virtual = "." }
+source = { editable = "." }
 dependencies = [
     { name = "bleak" },
     { name = "typer" },
@@ -100,8 +100,8 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "bleak", specifier = ">=3.0.2" },
-    { name = "typer", specifier = ">=0.25.1" },
+    { name = "bleak", specifier = ">=0.22" },
+    { name = "typer", specifier = ">=0.15" },
 ]
 
 [[package]]

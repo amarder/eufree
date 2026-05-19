@@ -95,12 +95,14 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "bleak" },
+    { name = "rich" },
     { name = "typer" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "bleak", specifier = ">=0.22" },
+    { name = "rich", specifier = ">=13" },
     { name = "typer", specifier = ">=0.15" },
 ]
 

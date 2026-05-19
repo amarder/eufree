@@ -43,34 +43,40 @@ async def monitor(
     log_file: str | None,
     verbose: bool,
     on_reading: Callable[[dict], None],
+    on_status: Callable[[str], None] | None = None,
 ) -> None:
-    print("Scanning for Eufy scale …", file=sys.stderr)
+    def _status(msg: str) -> None:
+        if on_status:
+            on_status(msg)
+        else:
+            print(msg, file=sys.stderr)
+
+    _status("Scanning for Eufy scale…")
 
     try:
         device = await _find_eufy_device(timeout)
     except Exception as exc:
-        print(f"Bluetooth scan failed: {exc}", file=sys.stderr)
+        _status(f"Bluetooth scan failed: {exc}")
         raise SystemExit(1) from exc
 
     if device is None:
-        print("No Eufy scale found within timeout.", file=sys.stderr)
+        _status("No Eufy scale found within timeout.")
         raise SystemExit(2)
 
     device_name = device.name or "Unknown"
     device_address = device.address
 
-    print(f"Found: {device_name} ({device_address})", file=sys.stderr)
-    print("Connecting …", file=sys.stderr)
+    _status(f"Found {device_name} — connecting…")
 
     try:
         async with BleakClient(device, timeout=timeout) as client:
-            print("Connected.", file=sys.stderr)
-            await _subscribe(client, device_name, device_address, verbose, on_reading, log_file)
+            _status("Connected — subscribing to notifications…")
+            await _subscribe(client, device_name, device_address, verbose, on_reading, on_status, log_file)
     except asyncio.TimeoutError:
-        print("Connection timed out.", file=sys.stderr)
+        _status("Connection timed out.")
         raise SystemExit(3)
     except Exception as exc:
-        print(f"Failed to connect: {exc}", file=sys.stderr)
+        _status(f"Failed to connect: {exc}")
         raise SystemExit(3) from exc
 
 
@@ -99,18 +105,26 @@ async def _subscribe(
     device_address: str,
     verbose: bool,
     on_reading: Callable[[dict], None],
+    on_status: Callable[[str], None] | None,
     log_file: str | None,
 ) -> None:
+    def _status(msg: str) -> None:
+        if on_status:
+            on_status(msg)
+        else:
+            print(msg, file=sys.stderr)
+
     final_event = asyncio.Event()
 
     notify_chars = _find_notify_chars(client, verbose)
 
     if not notify_chars:
-        print("No notify-capable characteristics found on this device.", file=sys.stderr)
-        print("Run with --verbose to see available services and characteristics.", file=sys.stderr)
+        _status("No notify-capable characteristics found on this device.")
+        _status("Run with --verbose to see available services and characteristics.")
         raise SystemExit(5)
 
-    print(f"Found {len(notify_chars)} notify characteristic(s).", file=sys.stderr)
+    if verbose:
+        print(f"Found {len(notify_chars)} notify characteristic(s).", file=sys.stderr)
 
     def _notification_handler(_sender: int, data: bytearray):
         readings = parse_notification(bytes(data))
@@ -131,15 +145,14 @@ async def _subscribe(
                 final_event.set()
 
     for char in notify_chars:
-        print(f"  Subscribing to {char.uuid} …", file=sys.stderr)
         await client.start_notify(char, _notification_handler)
 
-    print("Waiting for weight data (step on the scale) …", file=sys.stderr)
+    _status("Waiting for weight — step on the scale…")
 
     try:
         await asyncio.wait_for(final_event.wait(), timeout=30)
     except asyncio.TimeoutError:
-        print("No weight reading received within 30 s.", file=sys.stderr)
+        _status("No weight reading received within 30 s.")
         raise SystemExit(4)
     finally:
         for char in notify_chars:

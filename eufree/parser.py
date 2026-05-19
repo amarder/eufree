@@ -20,7 +20,7 @@ def parse_notification(data: bytes) -> list[dict]:
     if data[0] != 0xAC or data[1] != 0x02:
         return results
 
-    weight_raw = int.from_bytes(data[2:4], "little")
+    weight_raw = int.from_bytes(data[2:4], "big")
     weight_kg = weight_raw / 10.0
     status_byte = data[6]
 

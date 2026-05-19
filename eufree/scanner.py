@@ -138,10 +138,9 @@ async def _subscribe(
 
             on_reading(r)
 
-            if log_file:
-                _append_log(log_file, r)
-
             if r["status"] == "final":
+                if log_file:
+                    _append_log(log_file, r)
                 final_event.set()
 
     for char in notify_chars:

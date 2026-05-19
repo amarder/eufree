@@ -7,14 +7,11 @@ from typing import Callable
 
 from bleak import BleakClient, BleakScanner
 from bleak.backends.device import BLEDevice
+from bleak.backends.characteristic import BleakGATTCharacteristic
 
 from eufree.parser import parse_notification
 
-NOTIFY_UUID = "4143f7b2-5300-4900-4700-414943415245"
-NOTIFY_UUID_FALLBACK = "0000ffb2-0000-1000-8000-00805f9b34fb"
-WRITE_UUID = "4143f7b1-5300-4900-4700-414943415245"
-
-EUFY_NAME_FRAGMENTS = ("eufy", "t9140", "bodysense")
+EUFY_NAME_FRAGMENTS = ("eufy", "t9140", "bodysense", "scale")
 
 
 def _matches_eufy(device: BLEDevice) -> bool:
@@ -77,6 +74,25 @@ async def monitor(
         raise SystemExit(3) from exc
 
 
+def _find_notify_chars(client: BleakClient, verbose: bool) -> list[BleakGATTCharacteristic]:
+    chars: list[BleakGATTCharacteristic] = []
+
+    if verbose:
+        print("Discovered services:", file=sys.stderr)
+
+    for service in client.services:
+        if verbose:
+            print(f"  Service {service.uuid}:", file=sys.stderr)
+        for char in service.characteristics:
+            props = char.properties
+            if verbose:
+                print(f"    {char.uuid} props={props}", file=sys.stderr)
+            if "notify" in props:
+                chars.append(char)
+
+    return chars
+
+
 async def _subscribe(
     client: BleakClient,
     device_name: str,
@@ -87,11 +103,14 @@ async def _subscribe(
 ) -> None:
     final_event = asyncio.Event()
 
-    notify_uuid = NOTIFY_UUID
-    # Fall back to alternate UUID if primary not found
-    svc = client.services
-    if svc and not any(c.uuid == NOTIFY_UUID for c in svc.characteristics.values()):
-        notify_uuid = NOTIFY_UUID_FALLBACK
+    notify_chars = _find_notify_chars(client, verbose)
+
+    if not notify_chars:
+        print("No notify-capable characteristics found on this device.", file=sys.stderr)
+        print("Run with --verbose to see available services and characteristics.", file=sys.stderr)
+        raise SystemExit(5)
+
+    print(f"Found {len(notify_chars)} notify characteristic(s).", file=sys.stderr)
 
     def _notification_handler(_sender: int, data: bytearray):
         readings = parse_notification(bytes(data))
@@ -111,8 +130,10 @@ async def _subscribe(
             if r["status"] == "final":
                 final_event.set()
 
-    print(f"Subscribing to notifications …", file=sys.stderr)
-    await client.start_notify(notify_uuid, _notification_handler)
+    for char in notify_chars:
+        print(f"  Subscribing to {char.uuid} …", file=sys.stderr)
+        await client.start_notify(char, _notification_handler)
+
     print("Waiting for weight data (step on the scale) …", file=sys.stderr)
 
     try:
@@ -121,7 +142,8 @@ async def _subscribe(
         print("No weight reading received within 30 s.", file=sys.stderr)
         raise SystemExit(4)
     finally:
-        await client.stop_notify(notify_uuid)
+        for char in notify_chars:
+            await client.stop_notify(char)
 
 
 def _append_log(path: str, reading: dict) -> None:

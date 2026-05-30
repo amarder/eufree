@@ -4,11 +4,9 @@ import asyncio
 from typing import Annotated
 
 import typer
-from rich.box import ROUNDED
 from rich.console import Console
 from rich.live import Live
 from rich.panel import Panel
-from rich.table import Table
 from rich.text import Text
 
 from eufree.scanner import monitor as _monitor
@@ -18,8 +16,11 @@ app = typer.Typer()
 console = Console()
 
 
-@app.command()
-def main(
+@app.callback(
+    invoke_without_command=True,
+    epilog="Examples:\n  eufree                            Scan scale and log weight.\n  eufree --trmnl-url URL            Scan, log, and post to TRMNL.\n  eufree --skip-scale --trmnl-url URL  Post latest log entry to TRMNL.",
+)
+def eufree(
     timeout: Annotated[
         float,
         typer.Option("-t", "--timeout", help="Max seconds to wait for the scale."),
@@ -32,9 +33,9 @@ def main(
         bool,
         typer.Option("-v", "--verbose", help="Print raw notification bytes."),
     ] = False,
-    push: Annotated[
+    skip_scale: Annotated[
         bool,
-        typer.Option("--push", help="Send latest reading to TRMNL after capture."),
+        typer.Option("--skip-scale", help="Skip scanning for the scale."),
     ] = False,
     trmnl_url: Annotated[
         str | None,
@@ -53,98 +54,66 @@ def main(
         ),
     ] = 60,
 ) -> None:
+    if skip_scale and not trmnl_url:
+        console.print(
+            Panel(
+                "[yellow]Nothing to do — scale skipped and no TRMNL URL configured.[/yellow]",
+                border_style="yellow",
+            )
+        )
+        raise typer.Exit(0)
+
     readings: list[dict] = []
     last_status: str = "Starting..."
 
-    def _push_to_trmnl() -> None:
-        if not push:
-            return
-        if not trmnl_url:
-            console.print(
-                Panel("[yellow]--push used but no --trmnl-url provided.[/yellow]", border_style="yellow")
-            )
-            return
+    if not skip_scale:
+        with Live(
+            Text(last_status, style="bold cyan"),
+            console=console,
+            refresh_per_second=10,
+            transient=True,
+        ) as live:
+
+            def on_status(msg: str) -> None:
+                nonlocal last_status
+                last_status = msg
+                live.update(Text(msg, style="bold cyan"))
+
+            def on_reading(r: dict) -> None:
+                readings.append(r)
+                w = r["weight_kg"]
+                if r["status"] == "final":
+                    live.update(Text(f"Final: {w:.1f} kg", style="bold green"))
+                else:
+                    live.update(Text(f"Settling: {w:.1f} kg", style="bold yellow"))
+
+            async def _run() -> None:
+                await _monitor(timeout, log_file, verbose, on_reading, on_status)
+
+            try:
+                asyncio.run(_run())
+            except SystemExit as e:
+                console.print()
+                code = e.code if isinstance(e.code, int) else 1
+                _print_error(code, last_status)
+                raise
+            except KeyboardInterrupt:
+                console.print("\n[yellow]Interrupted.[/yellow]")
+                raise SystemExit(0)
+
+        console.print()
+        _print_result(readings)
+
+    if trmnl_url:
+        if not skip_scale:
+            console.print()
         ok = send_to_trmnl(trmnl_url, log_file, stream_limit)
         if ok:
             console.print(Panel("[green]TRMNL push succeeded.[/green]", border_style="green"))
         else:
             console.print(Panel("[red]TRMNL push failed.[/red]", border_style="red"))
 
-    with Live(
-        Text(last_status, style="bold cyan"),
-        console=console,
-        refresh_per_second=10,
-        transient=True,
-    ) as live:
-
-        def on_status(msg: str) -> None:
-            nonlocal last_status
-            last_status = msg
-            live.update(Text(msg, style="bold cyan"))
-
-        def on_reading(r: dict) -> None:
-            readings.append(r)
-            w = r["weight_kg"]
-            if r["status"] == "final":
-                live.update(Text(f"Final: {w:.1f} kg", style="bold green"))
-            else:
-                live.update(Text(f"Settling: {w:.1f} kg", style="bold yellow"))
-
-        async def _run() -> None:
-            await _monitor(timeout, log_file, verbose, on_reading, on_status)
-
-        try:
-            asyncio.run(_run())
-        except SystemExit as e:
-            console.print()
-            code = e.code if isinstance(e.code, int) else 1
-            _print_error(code, last_status)
-            raise
-        except KeyboardInterrupt:
-            console.print("\n[yellow]Interrupted.[/yellow]")
-            raise SystemExit(0)
-
     console.print()
-    _print_result(readings)
-    _push_to_trmnl()
-    console.print()
-
-
-@app.command()
-def post(
-    trmnl_url: Annotated[
-        str,
-        typer.Option(
-            "--trmnl-url",
-            help="TRMNL plugin endpoint URL.",
-            envvar="TRMNL_URL",
-        ),
-    ] = "",
-    log_file: Annotated[
-        str,
-        typer.Option("-l", "--log-file", help="Path to JSON-lines log file."),
-    ] = "eufree_log.jsonl",
-    stream_limit: Annotated[
-        int,
-        typer.Option(
-            "--stream-limit",
-            help="Number of items in the TRMNL stream.",
-            envvar="TRMNL_STREAM_LIMIT",
-        ),
-    ] = 60,
-) -> None:
-    if not trmnl_url:
-        console.print(
-            Panel("[red]--trmnl-url is required (or set TRMNL_URL env var).[/red]", border_style="red")
-        )
-        raise typer.Exit(1)
-
-    ok = send_to_trmnl(trmnl_url, log_file, stream_limit)
-    if ok:
-        console.print(Panel("[green]TRMNL push succeeded.[/green]", border_style="green"))
-    else:
-        console.print(Panel("[red]TRMNL push failed.[/red]", border_style="red"))
-        raise typer.Exit(1)
 
 
 def _print_error(code: int, last_status: str) -> None:

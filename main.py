@@ -12,6 +12,7 @@ from rich.table import Table
 from rich.text import Text
 
 from eufree.scanner import monitor as _monitor
+from eufree.trmnl import send_to_trmnl
 
 app = typer.Typer()
 console = Console()
@@ -31,9 +32,43 @@ def main(
         bool,
         typer.Option("-v", "--verbose", help="Print raw notification bytes."),
     ] = False,
+    push: Annotated[
+        bool,
+        typer.Option("--push", help="Send latest reading to TRMNL after capture."),
+    ] = False,
+    trmnl_url: Annotated[
+        str | None,
+        typer.Option(
+            "--trmnl-url",
+            help="TRMNL plugin endpoint URL.",
+            envvar="TRMNL_URL",
+        ),
+    ] = None,
+    stream_limit: Annotated[
+        int,
+        typer.Option(
+            "--stream-limit",
+            help="Number of items in the TRMNL stream.",
+            envvar="TRMNL_STREAM_LIMIT",
+        ),
+    ] = 60,
 ) -> None:
     readings: list[dict] = []
-    last_status: str = "Starting…"
+    last_status: str = "Starting..."
+
+    def _push_to_trmnl() -> None:
+        if not push:
+            return
+        if not trmnl_url:
+            console.print(
+                Panel("[yellow]--push used but no --trmnl-url provided.[/yellow]", border_style="yellow")
+            )
+            return
+        ok = send_to_trmnl(trmnl_url, log_file, stream_limit)
+        if ok:
+            console.print(Panel("[green]TRMNL push succeeded.[/green]", border_style="green"))
+        else:
+            console.print(Panel("[red]TRMNL push failed.[/red]", border_style="red"))
 
     with Live(
         Text(last_status, style="bold cyan"),
@@ -71,7 +106,45 @@ def main(
 
     console.print()
     _print_result(readings)
+    _push_to_trmnl()
     console.print()
+
+
+@app.command()
+def post(
+    trmnl_url: Annotated[
+        str,
+        typer.Option(
+            "--trmnl-url",
+            help="TRMNL plugin endpoint URL.",
+            envvar="TRMNL_URL",
+        ),
+    ] = "",
+    log_file: Annotated[
+        str,
+        typer.Option("-l", "--log-file", help="Path to JSON-lines log file."),
+    ] = "eufree_log.jsonl",
+    stream_limit: Annotated[
+        int,
+        typer.Option(
+            "--stream-limit",
+            help="Number of items in the TRMNL stream.",
+            envvar="TRMNL_STREAM_LIMIT",
+        ),
+    ] = 60,
+) -> None:
+    if not trmnl_url:
+        console.print(
+            Panel("[red]--trmnl-url is required (or set TRMNL_URL env var).[/red]", border_style="red")
+        )
+        raise typer.Exit(1)
+
+    ok = send_to_trmnl(trmnl_url, log_file, stream_limit)
+    if ok:
+        console.print(Panel("[green]TRMNL push succeeded.[/green]", border_style="green"))
+    else:
+        console.print(Panel("[red]TRMNL push failed.[/red]", border_style="red"))
+        raise typer.Exit(1)
 
 
 def _print_error(code: int, last_status: str) -> None:
